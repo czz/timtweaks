@@ -21,7 +21,7 @@ import javax.xml.parsers.DocumentBuilderFactory;
  *
  * Drop flag files in /data/data/x.t/files/ to disable a tweak's
  * automatic behavior (the UI "auto" toggle writes/removes them):
- *   no_tel  no_cpu  no_tvfix  no_debloat
+ *   no_tel  no_cpu  no_anim  no_tvfix  no_debloat
  * Optional content files:
  *   tvowner  -> package name to own the DVB channels
  *   launcher -> "package/.Component" to make HOME */
@@ -36,22 +36,31 @@ public class T {
     static String owner = "com.moviango.mediaplayer";
     static String launcher = "com.moviango.mediaplayer/.HomeLauncher";
 
+    /* Due trappole del canale, entrambe verificate sul box:
+     * 1. il demone x.y gira in u:r:ampservice:s0 e servicemanager gli
+     *    nega la lista (service list -> "Found 0 services"): i comandi
+     *    binder (settings, dumpsys, pm, svc) vanno in dominio shell;
+     * 2. il demone sostituisce $var da env prima di eseguire ->
+     *    niente variabili shell/for nei comandi (solo path espliciti). */
+    static final String SH = "runcon u:r:shell:s0 ";
+
     interface Log { void log(String s); }
 
     /* ---- registro tweak: hasRun = pulsante "esegui ora" in UI;
      * hasAuto = toggle "auto" in UI + esecuzione al boot-run del servizio
      * (debloat: solo manuale — un deploy riuscito riavvia il box) ---- */
     public static class Tweak {
-        public final String id, flag, name, desc;
+        public final String id, flag, name, tog, desc;
         public final boolean hasRun, hasAuto;
-        Tweak(String id, String flag, String name, boolean hasRun, boolean hasAuto, String desc) {
-            this.id = id; this.flag = flag; this.name = name; this.desc = desc;
-            this.hasRun = hasRun; this.hasAuto = hasAuto;
+        Tweak(String id, String flag, String name, String tog,
+              boolean hasRun, boolean hasAuto, String desc) {
+            this.id = id; this.flag = flag; this.name = name; this.tog = tog;
+            this.desc = desc; this.hasRun = hasRun; this.hasAuto = hasAuto;
         }
     }
 
     public static final Tweak[] TWEAKS = {
-        new Tweak("tel", "no_tel", "Telemetry block", false, true,
+        new Tweak("tel", "no_tel", "Telemetry block", "blocco", false, true,
             "Blocca l'upload della telemetria TIM verso Azure IoT Hub.\n\n" +
             "Come funziona: regola iptables sul box — OUTPUT drop su tcp:8883 " +
             "(MQTT dell'IoT Hub). timvision.telemetry resta ATTIVO di proposito: " +
@@ -60,7 +69,7 @@ public class T {
             "trap si accumulano nel buffer locale e gli upload falliscono.\n\n" +
             "La regola e' volatile: riapplicata a ogni boot quando il root arriva. " +
             "Il toggle abilita/disabilita l'applicazione al boot."),
-        new Tweak("cpu", "no_cpu", "CPU boost", false, true,
+        new Tweak("cpu", "no_cpu", "CPU boost", "boost", false, true,
             "Tiene la CPU sempre a 1200MHz su tutti i 4 core.\n\n" +
             "Come funziona: il chip arriva a 1.2GHz ma il governor di default " +
             "(interactive) scala la frequenza giu' quando il box e' idle. " +
@@ -71,7 +80,16 @@ public class T {
             "del kernel — oltre servirebbe patchare gli OPP (freq+volt), " +
             "su un box passivo e' solo instabilita' termica.\n\n" +
             "Volatile: riapplicato a ogni boot. Costo: piu' caldo a idle."),
-        new Tweak("tvfix", "no_tvfix", "Tvfix — canali DVB", true, true,
+        new Tweak("anim", "no_anim", "Animazioni", "off", false, true,
+            "Azzera le animazioni di sistema: il box diventa piu' reattivo.\n\n" +
+            "Come funziona: settings put global su window_animation_scale, " +
+            "transition_animation_scale e animator_duration_scale = 0 — menu', " +
+            "dialog e cambio activity diventano istantanei su QUALUNQUE launcher " +
+            "(e' un setting del framework, non del launcher). Chi renderizza da " +
+            "solo (movian in GL, giochi) non lo sente.\n\n" +
+            "Persistente (settings.db): ON azzera, OFF rimette scale=1. Non e' " +
+            "un boost di CPU — solo niente attese di fade."),
+        new Tweak("tvfix", "no_tvfix", "Tvfix — canali DVB", "auto", true, true,
             "Rende i canali della scansione DVB leggibili da un'app a scelta.\n\n" +
             "Come funziona: il box scrive i canali nel db del TvProvider con " +
             "package_name=com.technicolor.android.dtvinput e searchable=0 — " +
@@ -82,7 +100,7 @@ public class T {
             "verificato sul pid prima/dopo).\n\n" +
             "Un solo owner alla volta. Con auto ON il servizio osserva il db " +
             "canali e riapplica il fix da solo quando una scansione finisce."),
-        new Tweak("debloat", "no_debloat", "Debloat + launcher", true, false,
+        new Tweak("debloat", "no_debloat", "Debloat + launcher", "", true, false,
             "Sblocco software del box: spegne le app TIM e sostituisce il launcher.\n\n" +
             "Come funziona: edit di /data/system/users/0/package-restrictions.xml " +
             "(persistenza enabled/preferred-activities del PackageManager). " +
@@ -105,6 +123,7 @@ public class T {
     static void run(String id, File fd, Log l) {
         if (id.equals("tel")) tel(l);
         else if (id.equals("cpu")) cpu(l);
+        else if (id.equals("anim")) anim(fd, l);
         else if (id.equals("tvfix")) tvfix(fd, l);
         else if (id.equals("debloat")) debloat(fd, l);
     }
@@ -112,17 +131,41 @@ public class T {
     /* ---------------- cpu boost ----------------
      * Il chip va a 1200MHz (cpuinfo_max_freq) ma col governor interactive
      * scala giu' quando idle. performance + scaling_max_freq=cpuinfo_max
-     * tiene tutti i core piantati al max. Volatile -> ogni boot. */
+     * tiene tutti i core piantati al max. Volatile -> ogni boot.
+     * NIENTE variabili/for: il demone x.y sostituisce $var da env -> vuote
+     * (tee su piu' file, cpu0-3). */
     static void cpu(Log l) {
         String out = R.exec(
-            "for d in /sys/devices/system/cpu/cpu[0-9]*/cpufreq; do " +
-            "echo performance >$d/scaling_governor 2>/dev/null; " +
-            "cat $d/cpuinfo_max_freq >$d/scaling_max_freq 2>/dev/null; done; " +
+            "echo performance | tee " +
+            "/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor " +
+            "/sys/devices/system/cpu/cpu1/cpufreq/scaling_governor " +
+            "/sys/devices/system/cpu/cpu2/cpufreq/scaling_governor " +
+            "/sys/devices/system/cpu/cpu3/cpufreq/scaling_governor 2>/dev/null; " +
+            "cat /sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq | tee " +
+            "/sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq " +
+            "/sys/devices/system/cpu/cpu1/cpufreq/scaling_max_freq " +
+            "/sys/devices/system/cpu/cpu2/cpufreq/scaling_max_freq " +
+            "/sys/devices/system/cpu/cpu3/cpufreq/scaling_max_freq 2>/dev/null; " +
             "cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor " +
             "/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq", 15);
         if (out.contains("performance"))
             l.log("cpu: governor=performance, freq=" + out.trim().replaceAll("\\s+", " "));
         else l.log("cpu: FAIL " + out.trim());
+    }
+
+    /* ---------------- animazioni off ----------------
+     * Persistente (settings.db) e bidirezionale: il flag decide la
+     * direzione — assente = scale 0, presente = scale 1 (default). */
+    static void anim(File fd, Log l) {
+        boolean off = new File(fd, "no_anim").exists();
+        String v = off ? "1" : "0";
+        String out = R.exec(
+            SH + "settings put global window_animation_scale " + v + "; " +
+            SH + "settings put global transition_animation_scale " + v + "; " +
+            SH + "settings put global animator_duration_scale " + v + "; " +
+            SH + "settings get global animator_duration_scale", 15);
+        l.log("anim: animazioni " + (off ? "riattivate" : "off") +
+                " (scale=" + out.trim() + ")");
     }
 
     /* ---------------- telemetry egress block ---------------- */
@@ -143,7 +186,7 @@ public class T {
     static void tvfix(File fd, Log l) {
         try {
             l.log("tvfix: snapshot db");
-            String o = R.exec("pm force-stop " + TVPKG + " 2>/dev/null; " +
+            String o = R.exec(SH + "pm force-stop " + TVPKG + " 2>/dev/null; " +
                     "cp " + TVDB + "* " + fd.getPath() + "/ 2>/dev/null; " +
                     "chmod 666 " + fd.getPath() + "/tv.db*; " +
                     "ls " + fd.getPath() + "/tv.db", 20);
@@ -204,7 +247,7 @@ public class T {
     }
 
     static String uidOf(Log l) {
-        String o = R.exec("dumpsys package " + TVPKG, 30);
+        String o = R.exec(SH + "dumpsys package " + TVPKG, 30);
         Matcher m = Pattern.compile("userId=(\\d+)").matcher(o);
         return m.find() ? m.group(1) : null;
     }
@@ -260,7 +303,7 @@ public class T {
                 return;
             }
             l.log("debloat: read-back OK — reboot");
-            R.exec("reboot || svc power reboot", 10);
+            R.exec("reboot || " + SH + "svc power reboot", 10);
         } catch (Throwable t) {
             l.log("debloat: ERR " + t);
         }

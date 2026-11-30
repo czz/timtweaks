@@ -46,6 +46,13 @@ public class S extends Service implements T.Log {
         android.util.Log.i("tw", s);
     }
 
+    public static synchronized void clearLog() {
+        try {
+            FileOutputStream f = new FileOutputStream(logf);
+            f.close();
+        } catch (Throwable t) {}
+    }
+
     public static String logTail(int max) {
         try {
             FileInputStream in = new FileInputStream(logf);
@@ -140,7 +147,12 @@ public class S extends Service implements T.Log {
                     T.loadConfig(fdStatic);
                     for (T.Tweak tw : T.TWEAKS) {
                         if (!tw.hasAuto) continue;
-                        if (disabled(tw.id)) { log(tw.name + ": skip"); continue; }
+                        /* anim e' bidirezionale e persistente: va eseguita
+                         * anche da disabilitata per riportare scale=1 —
+                         * legge da sola il flag */
+                        if (disabled(tw.id) && !"anim".equals(tw.id)) {
+                            log(tw.name + ": skip"); continue;
+                        }
                         T.run(tw.id, fdStatic, self);
                     }
                     log("tweaks boot completati — watch scansioni attivo");

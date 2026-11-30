@@ -35,6 +35,7 @@ allocator — vedi timbreak README).
 |---|---|---|
 | telemetry | `iptables -I OUTPUT -p tcp --dport 8883 -j DROP` (Azure IoT Hub TIM) | ogni boot, le regole non sopravvivono al reboot |
 | cpu boost | `scaling_governor=performance` + `scaling_max_freq=cpuinfo_max` su cpu0-3 — CPU sempre a 1200MHz (max DVFS, niente rampa) | ogni boot, volatile — NON e' overclock oltre il max hardware |
+| animazioni off | `settings put global` delle 3 scale animazione (window/transition/animator) a 0 — UI istantanea su ogni launcher | persistente; ON applica, OFF ripristina scale=1 |
 | tvfix | riassegna `package_name` dei canali DVB nel db del TvProvider a un owner a scelta | ogni boot (idempotente) — **va rilanciato dopo ogni scansione canali** (vedi sotto) |
 | debloat | port di `debloat/xml-surgery.py`: `enabled="3"` sulle 16 foglie + BoxMainActivity in disabled-components + preferred HOME | solo se non gia' applicato; deploy + read-back verify + **reboot immediato** |
 
@@ -82,6 +83,8 @@ L'activity `timtweaks` (icona nel launcher, anche LEANBACK) mostra:
   - `[CPU boost — auto: si/no]` — solo toggle: ON = governor
     performance + freq piantata al max su tutti i core, a ogni boot
     (abilitandolo si applica subito)
+  - `[UI veloce — animazioni off — auto: si/no]` — solo toggle
+    bidirezionale: ON azzera le 3 scale animazione, OFF le ripristina
   - `[Tvfix — canali DVB]` = esegui ora + `[auto: si/no]` = fix
     automatico **a fine scansione canali** (watchdog, vedi sotto) e
     a ogni boot
@@ -99,10 +102,10 @@ L'activity `timtweaks` (icona nel launcher, anche LEANBACK) mostra:
 
 | file | effetto |
 |---|---|
-| `no_tel`, `no_cpu`, `no_tvfix`, `no_debloat` | comportamento automatico del tweak disabilitato (i pulsanti `auto` della UI scrivono/tolgono questi file) |
+| `no_tel`, `no_cpu`, `no_anim`, `no_tvfix`, `no_debloat` | comportamento automatico del tweak disabilitato (i pulsanti `auto` della UI scrivono/tolgono questi file) |
 | `tvowner` | prima riga = package owner dei canali (default `com.moviango.mediaplayer`) |
 | `launcher` | prima riga = `pkg/.Component` per HOME (default `com.moviango.mediaplayer/.HomeLauncher`) |
-| `tweaks.log` | log della run corrente + precedenti |
+| `tweaks.log` | log del servizio (troncato all'uscita dalla UI) |
 
 ## Build / install
 

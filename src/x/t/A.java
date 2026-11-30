@@ -90,8 +90,10 @@ public class A extends Activity {
                         boolean wasOff = f.exists();
                         if (wasOff) f.delete();
                         else try { f.createNewFile(); } catch (Throwable t) {}
-                        /* tweak senza run-button: abilitando, applica subito */
-                        if (wasOff && !tw.hasRun) {
+                        /* tweak senza run-button: abilitando, applica subito;
+                         * anim e' bidirezionale (anche OFF deve girare per
+                         * rimettere scale=1) */
+                        if (!tw.hasRun && (wasOff || "anim".equals(tw.id))) {
                             Intent i = new Intent(A.this, S.class);
                             i.putExtra("only", tw.id);
                             if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(i);
@@ -102,9 +104,8 @@ public class A extends Activity {
                 });
                 bb.setOnFocusChangeListener(new View.OnFocusChangeListener() {
                     public void onFocusChange(View v, boolean has) {
-                        if (has) desc.setText(tw.desc +
-                            "\n\nQuesto pulsante attiva/disattiva il comportamento " +
-                            "automatico (ora: " + bootState(tw) + ").");
+                        if (has) desc.setText(tw.desc + "\n\n" + tw.tog +
+                            ": " + bootState(tw) + " — click per cambiare.");
                     }
                 });
                 row.addView(bb, new LinearLayout.LayoutParams(0, -2, tw.hasRun ? 1 : 1));
@@ -166,7 +167,7 @@ public class A extends Activity {
         LinearLayout.LayoutParams dp = new LinearLayout.LayoutParams(-1, dp(190));
         lay.addView(dsv, dp);
         desc.setText("Focus su un tweak per la spiegazione. [nome] = esegui ora, " +
-                "[auto] = comportamento automatico.");
+                "[label: si/no] = attiva/disattiva.");
 
         TextView lt = new TextView(this);
         lt.setTextSize(13);
@@ -213,6 +214,7 @@ public class A extends Activity {
     protected void onPause() {
         super.onPause();
         h.removeCallbacks(tick);
+        S.clearLog();
     }
 
     void refresh() {
@@ -220,7 +222,8 @@ public class A extends Activity {
                 + "  ·  " + S.status());
         for (java.util.Map.Entry<T.Tweak, Button> e : boots.entrySet()) {
             T.Tweak tw = e.getKey();
-            e.getValue().setText((tw.hasRun ? "auto: " : tw.name + " — auto: ") + bootState(tw));
+            e.getValue().setText((tw.hasRun ? tw.tog + ": "
+                    : tw.name + " — " + tw.tog + ": ") + bootState(tw));
         }
         logv.setText(S.logTail(4000));
     }
