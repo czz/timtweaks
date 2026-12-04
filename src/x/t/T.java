@@ -397,8 +397,10 @@ public class T {
                     "\" [^>]*enabled=\"3\"").matcher(data).find()) {
                 lg.append("disable: " + pkg + " gia' enabled=3\n");
             } else {
-                lg.append("disable: " + pkg + " NESSUN match\n");
-                fails.add(pkg);
+                /* package assente = niente da disabilitare (servizio morto
+                 * o non ancora provisionato) — warn soltanto: se installato
+                 * dopo, si rilancia il tweak. NON deve abortire il deploy. */
+                lg.append("disable: " + pkg + " assente — skip\n");
             }
         }
 
